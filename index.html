@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>New Tab</title>
+  <link rel="icon" type="image/png" href="assets/icon-32.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="assets/icons.js"></script>
+  <script defer src="time.js"></script>
+  <script defer src="weather.js"></script>
+  <script defer src="navigation.js"></script>
+  <script defer src="wallpaper.js"></script>
+  <script defer src="github.js"></script>
+  <script defer src="dial.js"></script>
+  <script defer src="widgets.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div id="scene"></div>
+  <header>
+    <div id="welcome"><h1 id="greeting"></h1><p id="date"></p></div>
+    <button id="weather" aria-label="Weather and location">
+      <span id="condition"></span>
+      <span><strong id="temperature"></strong><span id="city"></span></span>
+    </button>
+  </header>
+  <main>
+    <div id="dashboard">
+      <div class="clock"><time id="time"></time><span id="period"></span></div>
+      <form id="search" role="search">
+        <button type="button" id="engine" aria-label="Choose search engine" aria-expanded="false"></button>
+        <div id="engines" hidden></div>
+        <input id="query" aria-label="Search the web or enter a URL" placeholder="Search or enter a URL" autocomplete="off" spellcheck="false" autocapitalize="none">
+        <kbd>Ctrl K</kbd>
+        <button id="go" aria-label="Search" data-icon="arrow-right"></button>
+      </form>
+      <div id="speed-dial">
+        <nav id="groups" aria-label="Shortcut groups"></nav>
+        <div id="shortcuts"></div>
+      </div>
+      <section id="widgets" aria-label="My widgets"></section>
+    </div>
+  </main>
+  <footer>
+    <button class="pill" id="wallpaper" aria-label="Change wallpaper" hidden>
+      <span data-icon="image"></span><span id="scene-name"></span>
+    </button>
+    <div class="tools" hidden>
+      <button class="pill" id="add-widget"><span data-icon="layout-grid"></span>Widgets</button>
+      <button class="round" id="zen" aria-label="Zen mode" title="Zen mode (Z)"></button>
+    </div>
+    <button class="round auto-hide" id="settings" aria-label="Settings" aria-keyshortcuts="," data-icon="sliders-horizontal" title="Settings (,)"></button>
+  </footer>
+  <dialog id="panel" aria-labelledby="panel-title">
+    <div class="panel-head">
+      <button id="back" hidden aria-label="Back to settings" data-icon="move-left"></button>
+      <h2 id="panel-title"></h2>
+      <button id="close" aria-label="Close" data-icon="x"></button>
+    </div>
+    <div id="panel-content"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
