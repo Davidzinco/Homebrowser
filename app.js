@@ -19,14 +19,18 @@ const logos = {
 };
 
 const colors = {spotify:"#1ed760",monkeytype:"#ffce33",discord:"#8d93ff",reddit:"#ff6635",instagram:"#ff96bc",whatsapp:"#39ec82",telegram:"#63cdff",bluesky:"#60c2ff",stackoverflow:"#ff9049",googledrive:"#9fe095",brave:"#ff8657",duckduckgo:"#ffa080"};
-function logo(key, size = 24) {
-  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${colors[key] || '#fff'}">${logos[key] || marks[key]}</svg>`;
+function logo(key, size = 24, shortcut = false) {
+  const original = logos[key] || marks[key];
+  const art = shortcut
+    ? `<g class="full-color">${original}</g><g class="soft-ink">${marks[key]}</g>`
+    : original;
+  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" data-brand="${key}" fill="${colors[key] || '#fff'}">${art}</svg>`;
 }
 function brand(url, title) {
   const host = new URL(url).hostname.replace(/^www\./,"");
   const key = {"mail.google.com":"gmail","drive.google.com":"googledrive","bsky.app":"bluesky",
     "notion.so":"notion","youtu.be":"youtube"}[host] || host.split(".").at(-2);
-  return Object.hasOwn(marks,key) ? logo(key) : `<span class="initial">${esc([...title][0]?.toUpperCase() || "?")}</span>`;
+  return Object.hasOwn(marks,key) ? logo(key,24,true) : `<span class="initial">${esc([...title][0]?.toUpperCase() || "?")}</span>`;
 }
 
 const panel = $("panel");
@@ -63,9 +67,10 @@ for (const el of document.querySelectorAll("[data-icon]")) el.innerHTML = icon(e
 
 const defaults = {
   name:"", hour12:false, scene:"alpine", engine:"google", dim:18, blur:24, tint:24, weight:560,
-  shortcutStyle:"dock", shortcutBlurs:{},
+  shortcutStyle:"dock", shortcutBlurs:{}, clockFont:"quicksand", iconStyle:"mist",
   autoHide:true, showWallpaper:false, showWidgets:false, showZen:false, showGreeting:true,
-  zen:false, weather:true, place:{name:"Jakarta",country:"Indonesia",latitude:-6.21,longitude:106.85}
+  zen:false, weather:true, place:{name:"Jakarta",country:"Indonesia",latitude:-6.21,longitude:106.85},
+  suggest:true, suggestHistory:false, suggestTabs:false, suggestOnline:false
 };
 const prefKey = "homebrowser.settings.v1";
 const engines = {google:"Google", duckduckgo:"DuckDuckGo", bing:"Bing", brave:"Brave"};
@@ -76,6 +81,8 @@ const shortcutStyles = {
   fade:{label:"Soft fade", ratio:.5},
   plain:{label:"Plain", ratio:0}
 };
+const clockFonts = {quicksand:"Quicksand", inter:"Inter", fredoka:"Fredoka", fraunces:"Fraunces", mono:"JetBrains Mono"};
+const iconStyles = {mist:"Mist", color:"Original", mono:"Mono"};
 function shortcutBlur() {
   const {shortcutStyle,shortcutBlurs,blur} = prefs;
   return shortcutBlurs[shortcutStyle] ?? blur * shortcutStyles[shortcutStyle].ratio;
@@ -85,7 +92,8 @@ function readPrefs() {
   try {
     const data = JSON.parse(localStorage.getItem(prefKey));
     if (!data) return result;
-    for (const key of ["hour12","zen","weather","autoHide","showWallpaper","showWidgets","showZen","showGreeting"]) {
+    for (const key of ["hour12","zen","weather","autoHide","showWallpaper","showWidgets","showZen","showGreeting",
+        "suggest","suggestHistory","suggestTabs","suggestOnline"]) {
       if (typeof data[key] === "boolean") result[key] = data[key];
     }
     for (const [key,min,max] of [["weight",300,700],["tint",0,85],["blur",0,50],["dim",0,80]]) {
@@ -98,6 +106,8 @@ function readPrefs() {
     if (typeof data.shortcutStyle === "string" && Object.hasOwn(shortcutStyles,data.shortcutStyle)) {
       result.shortcutStyle = data.shortcutStyle;
     }
+    if (typeof data.clockFont === "string" && Object.hasOwn(clockFonts,data.clockFont)) result.clockFont = data.clockFont;
+    if (typeof data.iconStyle === "string" && Object.hasOwn(iconStyles,data.iconStyle)) result.iconStyle = data.iconStyle;
     for (const [id,style] of Object.entries(shortcutStyles)) {
       const value = data.shortcutBlurs?.[id];
       if (style.ratio && Number.isFinite(value)) result.shortcutBlurs[id] = Math.min(50,Math.max(0,value));
@@ -174,14 +184,9 @@ $("engines").onclick = e => {
 for (const event of ["pointerdown","focusin"]) document.addEventListener(event, e => {
   if (!e.target.closest("#engine,#engines")) showEngines(false);
 });
-$("search").onsubmit = e => {
-  e.preventDefault();
-  const target = HomeNavigation.target($("query").value, prefs.engine);
-  if (target) location.assign(target);
-  else $("query").focus();
-};
+SearchUI.init();
 document.addEventListener("keydown",e => {
-  if (panel.open || e.altKey || e.isComposing) return;
+  if (panel.open || e.altKey || e.isComposing || e.defaultPrevented) return;
   if (e.key === "Escape") {
     if (!$("engines").hidden) { showEngines(false); $("engine").focus() }
     else if (e.target === $("query")) { $("query").value = ""; $("query").blur() }
@@ -199,13 +204,14 @@ document.addEventListener("keydown",e => {
 });
 
 let weatherRequest = 0;
-function weatherIcon(code, day) {
+function weatherIcon(code, day, size = 42) {
   const glyph = code >= 95 ? "cloud-lightning" : code >= 85 || (code >= 71 && code < 80) ? "snowflake"
     : code >= 61 ? "cloud-rain" : code >= 51 ? "cloud-drizzle" : code >= 45 ? "cloud-fog"
     : code === 3 ? "cloud" : code ? (day ? "cloud-sun" : "cloud-moon") : (day ? "sun" : "moon");
-  return icon(glyph,42);
+  return icon(glyph,size);
 }
 async function updateWeather(force = false) {
+  WidgetViews.forecast(force);
   const request = ++weatherRequest;
   $("weather").hidden = !prefs.weather;
   if (!prefs.weather) return;
@@ -281,6 +287,8 @@ function paint() {
   if ($("current-scene")) $("current-scene").textContent = scenes[scene];
   const dial = $("speed-dial");
   dial.dataset.style = prefs.shortcutStyle;
+  dial.dataset.ink = prefs.iconStyle;
+  $("time").dataset.face = prefs.clockFont;
   dial.style.setProperty("--shortcut-blur", shortcutBlur() + "px");
   if (panel.open && $("shortcut-options")) syncShortcutOptions();
   for (const [prop,unit] of [["blur","px"],["tint","%"],["dim","%"],["weight",""]]) {
@@ -355,8 +363,23 @@ function updateSlider(input) {
   input.style.setProperty("--progress",100 * (input.value - input.min) / (input.max - input.min) + "%");
   input.parentElement.querySelector("output").textContent = input.value + input.dataset.unit;
 }
+function typeOptions() {
+  const sample = ["youtube","spotify","figma"].map(key => logo(key,16,true)).join("");
+  return `<fieldset id="clock-font" class="appearance-choice">
+    <legend>Clock font <output id="font-name"></output></legend>
+    <div class="face-picker">${Object.entries(clockFonts).map(([id,name]) =>
+      `<button type="button" data-face="${id}" aria-label="${name}" title="${name}">09:41</button>`
+    ).join("")}</div>
+  </fieldset>${slider("weight","Clock weight",700,"",300)}
+  <fieldset id="icon-style" class="appearance-choice">
+    <legend>Shortcut icons</legend>
+    <div class="ink-picker">${Object.entries(iconStyles).map(([id,name]) =>
+      `<button type="button" data-ink="${id}"><span>${sample}</span>${name}</button>`
+    ).join("")}</div>
+  </fieldset>`;
+}
 function shortcutOptions() {
-  const symbols = ["github","youtube","spotify"].map(key => `<span>${logo(key,12)}</span>`).join("");
+  const symbols = ["github","youtube","spotify"].map(key => `<span>${logo(key,12,true)}</span>`).join("");
   return `<fieldset id="shortcut-options"><legend>Shortcut style</legend>
     <div class="style-picker">${Object.entries(shortcutStyles).map(([id,style]) =>
       `<button type="button" data-style="${id}">
@@ -367,6 +390,14 @@ function shortcutOptions() {
   </fieldset>`;
 }
 function syncShortcutOptions() {
+  $("shortcut-options").dataset.ink = prefs.iconStyle;
+  $("font-name").textContent = clockFonts[prefs.clockFont];
+  for (const button of $("clock-font").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed",button.dataset.face === prefs.clockFont);
+  }
+  for (const button of $("icon-style").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed",button.dataset.ink === prefs.iconStyle);
+  }
   for (const button of $("shortcut-options").querySelectorAll("button")) {
     button.setAttribute("aria-pressed",button.dataset.style === prefs.shortcutStyle);
   }
@@ -389,6 +420,7 @@ function openSettings() {
       <button id="change-scene">${icon("image")}Wallpaper <span id="current-scene">${esc($("scene-name").textContent)}</span>${icon("chevron-right",16)}</button>
       <button id="manage-widgets">${icon("layout-grid")}Widgets <span id="widget-count">${widgetSummary()}</span>${icon("chevron-right",16)}</button>
       <button id="appearance">${icon("sliders-horizontal")}Appearance <span>Clock & blur</span>${icon("chevron-right",16)}</button>
+      <button id="search-settings">${icon("search")}Search <span>Suggestions</span>${icon("chevron-right",16)}</button>
     </div>
     <fieldset class="settings-list">
       <legend>New tab</legend>
@@ -404,7 +436,7 @@ function openSettings() {
       ${toggleRow("autoHide","Auto-hide settings")}
     </fieldset>
     <p class="hint">Move to the bottom-right corner or press <kbd>,</kbd> to open settings. On touchscreens, tap the corner.</p>`);
-  const destinations = {"change-scene":openWallpapers,"manage-widgets":() => Widgets.open(),appearance:openAppearance};
+  const destinations = {"change-scene":openWallpapers,"manage-widgets":() => Widgets.open(),appearance:openAppearance,"search-settings":SearchUI.settings};
   for (const [id,open] of Object.entries(destinations)) {
     $(id).onclick = () => {
       settingsOrigin = id;
@@ -431,28 +463,30 @@ function openAppearance() {
   const content = openPanel("Appearance",`
     <label>Display name<input id="name" value="${esc(prefs.name)}" maxlength="32" placeholder="Your name" autocomplete="off"></label>
     <label class="row">12-hour clock<input type="checkbox" id="hour12" ${prefs.hour12?"checked":""}></label>
-    ${slider("weight","Clock weight",700,"",300)}
-    ${slider("blur","Background blur",50,"px")}
+    ${typeOptions()}
     ${shortcutOptions()}
+    ${slider("blur","Background blur",50,"px")}
     ${slider("tint","Control dimming",85)}
     ${slider("dim","Wallpaper dimming",80)}
     <div class="actions"><button id="reset">Reset appearance</button><button class="primary" id="done">Done</button></div>`);
   $("done").onclick = closePanel;
   $("reset").onclick = () => {
     save({blur:defaults.blur, dim:defaults.dim, tint:defaults.tint, weight:defaults.weight, scene:defaults.scene,
-      shortcutStyle:defaults.shortcutStyle, shortcutBlurs:{}});
+      shortcutStyle:defaults.shortcutStyle, shortcutBlurs:{}, clockFont:defaults.clockFont, iconStyle:defaults.iconStyle});
     paint();
     openAppearance();
   };
   $("name").oninput = e => { save({name:e.target.value}); tick() };
   $("hour12").onchange = e => { save({hour12:e.target.checked}); tick() };
   syncShortcutOptions();
-  $("shortcut-options").onclick = e => {
-    const button = e.target.closest("button[data-style]");
-    if (!button) return;
-    save({shortcutStyle:button.dataset.style});
-    paint();
-  };
+  for (const [id,attr,key] of [["clock-font","face","clockFont"],["icon-style","ink","iconStyle"],["shortcut-options","style","shortcutStyle"]]) {
+    $(id).onclick = e => {
+      const button = e.target.closest("button");
+      if (!button) return;
+      save({[key]:button.dataset[attr]});
+      paint();
+    };
+  }
   for (const input of content.querySelectorAll('[type="range"]')) {
     updateSlider(input);
     input.oninput = () => {
@@ -481,6 +515,7 @@ window.addEventListener("storage",e => {
   if (e.key !== prefKey && e.key !== null) return;
   const old = prefs;
   prefs = readPrefs();
+  SearchUI.sync();
   if (old.imageRevision !== prefs.imageRevision) loadWallpaper();
   if (old.engine !== prefs.engine) selectEngine();
   if (old.zen !== prefs.zen) setZen(prefs.zen);

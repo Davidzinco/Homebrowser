@@ -14,6 +14,10 @@
   <script defer src="wallpaper.js"></script>
   <script defer src="github.js"></script>
   <script defer src="dial.js"></script>
+  <script defer src="suggestions.js"></script>
+  <script defer src="search-ui.js"></script>
+  <script defer src="planner.js"></script>
+  <script defer src="widget-views.js"></script>
   <script defer src="widgets.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -32,15 +36,18 @@
       <form id="search" role="search">
         <button type="button" id="engine" aria-label="Choose search engine" aria-expanded="false"></button>
         <div id="engines" hidden></div>
-        <input id="query" aria-label="Search the web or enter a URL" placeholder="Search or enter a URL" autocomplete="off" spellcheck="false" autocapitalize="none">
+        <input id="query" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" aria-label="Search the web or enter a URL" placeholder="Search or enter a URL" autocomplete="off" spellcheck="false" autocapitalize="none">
+        <div id="suggestions" role="listbox" aria-label="Suggestions" hidden></div>
         <kbd>Ctrl K</kbd>
         <button id="go" aria-label="Search" data-icon="arrow-right"></button>
       </form>
-      <div id="speed-dial">
-        <nav id="groups" aria-label="Shortcut groups"></nav>
-        <div id="shortcuts"></div>
+      <div id="launch-area">
+        <div id="speed-dial">
+          <nav id="groups" aria-label="Shortcut groups"></nav>
+          <div id="shortcuts"></div>
+        </div>
+        <section id="widgets" aria-label="My widgets"></section>
       </div>
-      <section id="widgets" aria-label="My widgets"></section>
     </div>
   </main>
   <footer>

@@ -10,6 +10,9 @@
   const CACHE_FRESH_MS = 15 * 60 * 1000; // 15 minutes
   const CACHE_MAX_STALE_MS = 24 * 60 * 60 * 1000; // 24 hours
   const CACHE_KEY_PREFIX = "homebrowser.weather.v1:";
+  const FORECAST_CACHE_KEY_PREFIX = "homebrowser.weather.forecast.v1:";
+  const FORECAST_DAYS = 5;
+  const MAX_UTC_OFFSET_SECONDS = 18 * 60 * 60;
 
   const WMO_LABELS = {
     0: "Clear",
@@ -44,6 +47,8 @@
 
   // Fallback only used when localStorage is unavailable or throws.
   const memoryCache = new Map();
+  const forecastMemoryCache = new Map();
+  const forecastInflight = new Map();
 
   function getWmoLabel(code) {
     return Object.prototype.hasOwnProperty.call(WMO_LABELS, code)
@@ -364,6 +369,297 @@
     };
   }
 
+  // ---- Daily forecast -------------------------------------------------
+
+  function isValidDateString(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return false;
+    }
+    const t = Date.UTC(
+      Number(value.slice(0, 4)),
+      Number(value.slice(5, 7)) - 1,
+      Number(value.slice(8, 10))
+    );
+    return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === value;
+  }
+
+  function roundTemp(value) {
+    const rounded = Math.round(value);
+    return rounded === 0 ? 0 : rounded;
+  }
+
+  function isFiniteNumber(value) {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+
+  function isValidForecastDay(day) {
+    return Boolean(
+      day &&
+      typeof day === "object" &&
+      isValidDateString(day.date) &&
+      isFiniteNumber(day.min) &&
+      isFiniteNumber(day.max) &&
+      isFiniteNumber(day.code) &&
+      typeof day.label === "string" &&
+      day.label.length > 0
+    );
+  }
+
+  function isValidForecastEntry(entry) {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !isFiniteNumber(entry.timestamp) ||
+      !isFiniteNumber(entry.utcOffsetSeconds) ||
+      Math.abs(entry.utcOffsetSeconds) > MAX_UTC_OFFSET_SECONDS ||
+      !Array.isArray(entry.days) ||
+      entry.days.length === 0
+    ) {
+      return false;
+    }
+    for (let i = 0; i < entry.days.length; i++) {
+      if (!isValidForecastDay(entry.days[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function makeForecastCacheKey(latitude, longitude) {
+    return FORECAST_CACHE_KEY_PREFIX + normalizeCoord(latitude) + "," + normalizeCoord(longitude);
+  }
+
+  // Today's date (YYYY-MM-DD) in the location's timezone.
+  function localToday(now, utcOffsetSeconds) {
+    return new Date(now + utcOffsetSeconds * 1000).toISOString().slice(0, 10);
+  }
+
+  function cloneDays(days) {
+    return days.map(function (d) {
+      return { date: d.date, min: d.min, max: d.max, code: d.code, label: d.label };
+    });
+  }
+
+  function removeForecastKey(storage, key) {
+    forecastMemoryCache.delete(key);
+    if (!storage) {
+      return;
+    }
+    try {
+      storage.removeItem(key);
+    } catch (_) {
+      // Ignore storage removal errors.
+    }
+  }
+
+  function pruneExpiredForecastEntries(storage, now) {
+    try {
+      if (!storage || typeof storage.length !== "number" || typeof storage.key !== "function") {
+        return;
+      }
+      const keysToRemove = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (!key || key.indexOf(FORECAST_CACHE_KEY_PREFIX) !== 0) {
+          continue;
+        }
+        let remove = true;
+        try {
+          const parsed = JSON.parse(storage.getItem(key));
+          const age = isValidForecastEntry(parsed) ? now - parsed.timestamp : Infinity;
+          remove = !(age >= 0 && age <= CACHE_MAX_STALE_MS);
+        } catch (_) {
+          remove = true;
+        }
+        if (remove) {
+          keysToRemove.push(key);
+        }
+      }
+      for (let i = 0; i < keysToRemove.length; i++) {
+        storage.removeItem(keysToRemove[i]);
+      }
+    } catch (_) {
+      // Ignore storage enumeration errors.
+    }
+  }
+
+  function readForecastCache(key, now) {
+    const storage = getStorage();
+    let entry = forecastMemoryCache.get(key);
+    try {
+      const stored = JSON.parse(storage?.getItem(key) || "null");
+      if (isValidForecastEntry(stored) && stored.timestamp <= now &&
+          (!entry || stored.timestamp > entry.timestamp)) {
+        entry = stored;
+      } else if (stored && !entry) {
+        removeForecastKey(storage, key);
+      }
+    } catch {
+      if (!entry) removeForecastKey(storage, key);
+    }
+    if (!entry) {
+      return null;
+    }
+    if (!isValidForecastEntry(entry)) {
+      removeForecastKey(storage, key);
+      return null;
+    }
+    const age = now - entry.timestamp;
+    if (age < 0 || age > CACHE_MAX_STALE_MS) {
+      removeForecastKey(storage, key);
+      return null;
+    }
+    return {
+      days: cloneDays(entry.days),
+      utcOffsetSeconds: entry.utcOffsetSeconds,
+      timestamp: entry.timestamp,
+      age: age
+    };
+  }
+
+  function writeForecastCache(key, parsed, now) {
+    const record = {
+      days: cloneDays(parsed.days),
+      utcOffsetSeconds: parsed.utcOffsetSeconds,
+      timestamp: now
+    };
+    const storage = getStorage();
+    if (!storage) {
+      forecastMemoryCache.set(key, record);
+      return;
+    }
+    const serialized = JSON.stringify(record);
+    try {
+      storage.setItem(key, serialized);
+      forecastMemoryCache.delete(key);
+    } catch (_) {
+      pruneExpiredForecastEntries(storage, now);
+      try {
+        storage.setItem(key, serialized);
+        forecastMemoryCache.delete(key);
+      } catch (__) {
+        forecastMemoryCache.set(key, record);
+      }
+    }
+  }
+
+  function parseDailyPayload(data) {
+    const daily = data && typeof data.daily === "object" ? data.daily : null;
+    if (!daily) {
+      throw new Error("Invalid weather response: missing daily forecast");
+    }
+
+    const offset = data.utc_offset_seconds;
+    if (!isFiniteNumber(offset) || Math.abs(offset) > MAX_UTC_OFFSET_SECONDS) {
+      throw new Error("Invalid weather response: missing timezone offset");
+    }
+
+    const times = daily.time;
+    const maxes = daily.temperature_2m_max;
+    const mins = daily.temperature_2m_min;
+    const codes = daily.weather_code;
+    if (!Array.isArray(times) || !Array.isArray(maxes) || !Array.isArray(mins) || !Array.isArray(codes)) {
+      throw new Error("Invalid weather response: incomplete daily forecast");
+    }
+    if (
+      times.length < FORECAST_DAYS ||
+      maxes.length < FORECAST_DAYS ||
+      mins.length < FORECAST_DAYS ||
+      codes.length < FORECAST_DAYS
+    ) {
+      throw new Error("Invalid weather response: incomplete daily forecast");
+    }
+
+    const days = [];
+    for (let i = 0; i < FORECAST_DAYS; i++) {
+      const date = times[i];
+      if (!isValidDateString(date)) {
+        throw new Error("Invalid weather response: bad forecast date");
+      }
+      if (i > 0 && date <= days[i - 1].date) {
+        throw new Error("Invalid weather response: forecast dates out of order");
+      }
+      if (!isFiniteNumber(maxes[i]) || !isFiniteNumber(mins[i])) {
+        throw new Error("Invalid weather response: missing forecast temperature");
+      }
+      if (!isFiniteNumber(codes[i])) {
+        throw new Error("Invalid weather response: missing forecast weather code");
+      }
+      const code = Math.trunc(codes[i]);
+      days.push({
+        date: date,
+        min: roundTemp(mins[i]),
+        max: roundTemp(maxes[i]),
+        code: code,
+        label: getWmoLabel(code)
+      });
+    }
+
+    return { days: days, utcOffsetSeconds: offset };
+  }
+
+  async function fetchForecast(coords, key, cached) {
+    const params = new URLSearchParams({
+      latitude: String(coords.latitude),
+      longitude: String(coords.longitude),
+      daily: "weather_code,temperature_2m_max,temperature_2m_min",
+      timezone: "auto",
+      forecast_days: String(FORECAST_DAYS),
+      temperature_unit: "celsius"
+    });
+
+    try {
+      const data = await fetchJsonWithTimeout(
+        FORECAST_URL + "?" + params.toString(),
+        FORECAST_TIMEOUT_MS
+      );
+      const parsed = parseDailyPayload(data);
+      writeForecastCache(key, parsed, Date.now());
+      return { days: cloneDays(parsed.days), stale: false };
+    } catch (err) {
+      if (cached) {
+        const nowMs = Date.now();
+        if (nowMs - cached.timestamp <= CACHE_MAX_STALE_MS) {
+          // Only serve days that are not already in the past locally.
+          const today = localToday(nowMs, cached.utcOffsetSeconds);
+          const remaining = cached.days.filter(function (d) {
+            return d.date >= today;
+          });
+          if (remaining.length > 0) {
+            return { days: cloneDays(remaining), stale: true };
+          }
+        }
+      }
+      throw err;
+    }
+  }
+
+  async function forecast(place, force = false) {
+    const coords = parsePlace(place);
+    const key = makeForecastCacheKey(coords.latitude, coords.longitude);
+    const now = Date.now();
+    const cached = readForecastCache(key, now);
+
+    if (
+      !force &&
+      cached &&
+      cached.age <= CACHE_FRESH_MS &&
+      cached.days[0].date === localToday(now, cached.utcOffsetSeconds)
+    ) {
+      return { days: cloneDays(cached.days), stale: false };
+    }
+
+    let pending = forecastInflight.get(key);
+    if (!pending) {
+      pending = fetchForecast(coords, key, cached).finally(function () {
+        forecastInflight.delete(key);
+      });
+      forecastInflight.set(key, pending);
+    }
+    const result = await pending;
+    return { days: cloneDays(result.days), stale: result.stale };
+  }
+
   async function search(query) {
     if (typeof query !== "string") {
       return [];
@@ -467,6 +763,7 @@
 
   global.Weather = {
     search: search,
-    current: current
+    current: current,
+    forecast: forecast
   };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -11,7 +11,13 @@
   const CATALOG = [
     { id: "note", title: "Quick note", desc: "Local scratchpad", icon: "sticky-note", github: false },
     { id: "contributions", title: "GitHub contributions", desc: "Compact activity grid", icon: "grid-2x2", github: true },
-    { id: "repos", title: "Recent projects", desc: "Latest public GitHub repos", icon: "git-branch", github: true }
+    { id: "repos", title: "Recent projects", desc: "Latest public GitHub repos", icon: "git-branch", github: true },
+    { id: "focus", title: "Daily focus", desc: "Today's priorities", icon: "list-checks", github: false },
+    { id: "later", title: "Continue later", desc: "Pages saved for later", icon: "bookmark", github: false },
+    { id: "workspace", title: "Workspace", desc: "Open a set of shortcuts together", icon: "briefcase-business", github: false },
+    { id: "countdown", title: "Countdown", desc: "Days until an event", icon: "timer", github: false },
+    { id: "calendar", title: "Mini calendar", desc: "This month at a glance", icon: "calendar-days", github: false },
+    { id: "forecast", title: "Weather forecast", desc: "Upcoming days for your place", icon: "cloud-sun", github: false }
   ];
   const CATALOG_BY_ID = Object.fromEntries(CATALOG.map(function (w) { return [w.id, w]; }));
 
@@ -288,6 +294,16 @@
       );
     }
 
+    if (!def.github) {
+      return (
+        `<article class="widget widget-${id}" data-widget="${id}">` +
+        `<h3>${svgIcon(def.icon, 16)}<span class="widget-title">${escapeHtml(def.title)}</span>` +
+        `<span class="widget-head-end"></span></h3>` +
+        `<div class="widget-body"></div>` +
+        `</article>`
+      );
+    }
+
     const username = state.githubUsername;
     let headEnd = "";
     let bodyHtml = "";
@@ -433,6 +449,13 @@
     const noteInput = container.querySelector(".widget-note-input");
     if (noteInput) noteInput.value = state.note;
 
+    // Parent UI hooks fill non-GitHub widget bodies; keep a failing hook from breaking the grid.
+    try {
+      global.WidgetViews?.mount(container);
+    } catch (err) {
+      if (global.console && typeof global.console.error === "function") global.console.error(err);
+    }
+
     for (let i = 0; i < CATALOG.length; i++) {
       const def = CATALOG[i];
       if (!def.github) continue;
@@ -513,7 +536,7 @@
     return (
       `<form class="widgets-panel" novalidate>` +
       `<div class="widgets-list" role="list">${buildPanelRowsHtml()}</div>` +
-      `<div class="widgets-github-settings">` +
+      `<div class="widgets-github-settings"${hasEnabledGitHub() ? "" : " hidden"}>` +
       `<label class="widgets-field">GitHub username` +
       `<input type="text" name="githubUsername" value="${escapeHtml(state.githubUsername)}" placeholder="octocat" autocomplete="off" spellcheck="false" autocapitalize="off">` +
       `</label>` +
@@ -537,12 +560,14 @@
     const form = root.querySelector(".widgets-panel");
     const listEl = root.querySelector(".widgets-list");
     const disclosureEl = root.querySelector(".widgets-disclosure");
+    const githubSettingsEl = root.querySelector(".widgets-github-settings");
     const errorEl = root.querySelector(".widgets-panel-error");
     const usernameInput = root.querySelector('input[name="githubUsername"]');
 
     function refreshPanelList(focusId, preferredAction) {
       if (listEl) listEl.innerHTML = buildPanelRowsHtml();
       if (disclosureEl) disclosureEl.setAttribute("data-active", hasEnabledGitHub() ? "true" : "false");
+      if (githubSettingsEl) githubSettingsEl.hidden = !hasEnabledGitHub();
       if (!focusId || !listEl) return;
       const candidates = [preferredAction, preferredAction === "move-left" ? "move-right" : "move-left", "remove", "add"];
       for (let i = 0; i < candidates.length; i++) {
@@ -596,6 +621,11 @@
 
       form.addEventListener("submit", function (event) {
         event.preventDefault();
+        // The username field is hidden without GitHub widgets; keep the saved username untouched.
+        if (!hasEnabledGitHub()) {
+          hidePanel();
+          return;
+        }
         const raw = usernameInput ? usernameInput.value.trim().replace(/^@(?=\S)/, "") : "";
         if (raw && !USERNAME_RE.test(raw)) {
           if (errorEl) {
@@ -624,7 +654,7 @@
       });
     }
 
-    if (opts && opts.focusUsername === true && usernameInput) {
+    if (opts && opts.focusUsername === true && usernameInput && hasEnabledGitHub()) {
       usernameInput.focus();
       if (typeof usernameInput.select === "function") usernameInput.select();
     }

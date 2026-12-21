@@ -519,5 +519,15 @@
     render();
   }
 
-  global.Dial = { init: init, render: render };
+  /* Flat copy of every shortcut across groups; falls back to stored/default data before init. */
+  function list() {
+    var source = state || load();
+    var out = [];
+    source.groups.forEach(function (g) {
+      g.items.forEach(function (s) { out.push({ title: s.name, url: s.url }); });
+    });
+    return out;
+  }
+
+  global.Dial = { init: init, render: render, list: list };
 })(window);
